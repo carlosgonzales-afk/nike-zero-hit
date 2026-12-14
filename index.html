@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0A0B0E">
+<link rel="icon" href="data:,">
+<title>Nike Zero Hit (prototype)</title>
+<meta name="claude:search" content="A grey-box prototype of a 3D endless-runner style browser game for phones. The player swipes to change lane, jump and slide past red laser beams and walls in a dark tunnel across five one-minute levels, scoring points and combos. Similar to lane runner games.">
+<style>
+  @font-face { font-family: 'Barlow Condensed'; font-style: italic; font-weight: 800; font-display: swap; src: url(vendor/fonts/barlow-condensed-800i.woff2) format('woff2'); }
+  @font-face { font-family: 'Barlow'; font-weight: 500; font-display: swap; src: url(vendor/fonts/barlow-500.woff2) format('woff2'); }
+  @font-face { font-family: 'Barlow'; font-weight: 700; font-display: swap; src: url(vendor/fonts/barlow-700.woff2) format('woff2'); }
+  html, body { margin: 0; height: 100%; background: #0A0B0E; overflow: hidden;
+    font-family: Barlow, -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; color: #E8EEF7;
+    touch-action: none; -webkit-user-select: none; user-select: none; overscroll-behavior: none; }
+  #game { position: fixed; inset: 0; display: flex; justify-content: center; }
+  #stage { position: relative; height: 100%; aspect-ratio: 9 / 16; max-width: 100%; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .hud { position: absolute; left: 0; right: 0; top: 0; padding: calc(env(safe-area-inset-top) + 12px) 16px 0;
+    display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; }
+  .hud .score { font-size: 28px; font-weight: 800; letter-spacing: 0.02em; }
+  .hud .combo { font-size: 14px; opacity: 0.8; }
+  .hud .right { text-align: right; }
+  .lives { height: 26px; margin-top: 4px; }
+  .lives i { width: 14px; height: 14px; border-radius: 3px; background: #2F5BFF; display: block; }
+  .lives i.off { background: #2a2d36; }
+  .bar { position: absolute; left: 16px; right: 16px; top: calc(env(safe-area-inset-top) + 70px); height: 4px;
+    background: #22252d; border-radius: 2px; pointer-events: none; }
+  .bar div { height: 100%; width: 0; background: #E8EEF7; border-radius: 2px; }
+  .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; text-align: center; background: rgba(10, 11, 14, 0.78); padding: 24px; box-sizing: border-box; }
+  .overlay.hidden { display: none; }
+  .overlay h1 { font-size: 34px; margin: 0 0 8px; letter-spacing: 0.04em; }
+  .overlay h2 { font-size: 28px; margin: 0 0 6px; }
+  .overlay p { margin: 6px 0; opacity: 0.85; line-height: 1.4; }
+  .overlay .big { font-size: 44px; font-weight: 800; margin: 8px 0; }
+  .btn { margin-top: 18px; padding: 14px 32px; border: 2px solid #E8EEF7; border-radius: 999px; background: none;
+    color: #E8EEF7; font-size: 18px; font-weight: 700; letter-spacing: 0.06em; }
+  .btn.ghost { border-color: #3a3f4c; font-size: 15px; padding: 12px 24px; }
+  .controls { margin-top: 14px; font-size: 14px; opacity: 0.75; line-height: 1.7; }
+  .toast { position: absolute; left: 0; right: 0; top: 38%; text-align: center; font-size: 22px; font-weight: 800;
+    pointer-events: none; opacity: 0; transition: opacity 0.15s; }
+  .count { position: absolute; left: 0; right: 0; top: 30%; text-align: center; font-size: 96px; font-weight: 900;
+    pointer-events: none; opacity: 0; transition: opacity 0.2s; text-shadow: 0 0 24px rgba(47, 91, 255, 0.6); }
+  .pick { margin-top: 14px; font-size: 12px; opacity: 0.55; }
+  .pick button { margin: 6px 3px 0; width: 34px; height: 34px; border-radius: 50%; border: 1px solid #E8EEF7; background: none; color: #E8EEF7; font-size: 16px; }
+  .turn { position: absolute; left: 0; right: 0; top: 22%; text-align: center; font-size: 30px; font-weight: 900; color: #2F5BFF;
+    letter-spacing: 0.06em; pointer-events: none; text-shadow: 0 0 18px rgba(47, 91, 255, 0.7); }
+  /* welcome screen: the live 3D tunnel shows through; title at the top, controls and START at the bottom */
+  #start { justify-content: space-between; background: linear-gradient(180deg, rgba(10,11,14,0.85) 0%, rgba(10,11,14,0.15) 28%, rgba(10,11,14,0) 45%, rgba(10,11,14,0.35) 68%, rgba(10,11,14,0.92) 100%);
+    padding: calc(env(safe-area-inset-top) + 44px) 24px calc(env(safe-area-inset-bottom) + 34px); }
+  .brand { display: flex; flex-direction: column; align-items: center; }
+  .logo-slot { height: 22px; margin-bottom: 6px; font-size: 12px; letter-spacing: 0.4em; opacity: 0.75; font-weight: 700; } /* official Nike logo goes here */
+  #start .wordmark { font-family: 'Barlow Condensed', sans-serif; font-style: italic; font-weight: 800; font-size: 96px; line-height: 0.84; letter-spacing: 0.01em; margin: 0;
+    text-shadow: 0 0 22px rgba(47, 91, 255, 0.55); }
+  #start .wordmark span { display: block; color: #FF2D3D; text-shadow: 0 0 22px rgba(255, 45, 61, 0.6); }
+  #start .logo { margin: 0; line-height: 0; } /* designer's title lockup (swoosh, ZERO, HIT) */
+  #start .logo img { width: 78%; max-width: 330px; filter: drop-shadow(0 0 18px rgba(47, 91, 255, 0.45)); }
+  .tagline { margin-top: 12px; font-size: 15px; font-weight: 500; letter-spacing: 0.22em; text-transform: uppercase; opacity: 0.8; }
+  .how { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 100%; max-width: 340px; margin-bottom: 4px; }
+  .how div { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.85; }
+  .how svg { display: block; margin: 0 auto 6px; width: 34px; height: 34px; stroke: #E8EEF7; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .cta { display: flex; flex-direction: column; align-items: center; width: 100%; }
+  .btn.go { width: 100%; max-width: 320px; padding: 17px 0; border: none; background: #E8EEF7; color: #0A0B0E; font-family: 'Barlow Condensed', sans-serif;
+    font-style: italic; font-weight: 800; font-size: 26px; letter-spacing: 0.08em; box-shadow: 0 0 28px rgba(47, 91, 255, 0.45); }
+  .best { margin-top: 12px; font-size: 13px; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.65; }
+  .tip { font-size: 12px; opacity: 0.6; margin-top: 8px; }
+  #stage:has(#start:not(.hidden)) .hud, #stage:has(#start:not(.hidden)) .bar { opacity: 0; }
+  .tag { position: absolute; bottom: calc(env(safe-area-inset-bottom) + 8px); left: 0; right: 0; text-align: center;
+    font-size: 11px; opacity: 0.4; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="game"><div id="stage">
+  <canvas id="c"></canvas>
+  <div class="hud">
+    <div><div class="score" id="score">0</div><div class="combo" id="combo">x1</div></div>
+    <div class="right"><div id="level">Level 1</div><div class="lives" id="lives"></div></div>
+  </div>
+  <div class="bar"><div id="timebar"></div></div>
+  <div class="toast" id="toast"></div>
+  <div class="count" id="count"></div>
+  <div class="turn" id="turn"></div>
+  <div class="overlay" id="start">
+    <div class="brand">
+      <h1 class="logo"><img src="assets/zero-hit-logo.svg" alt="Nike Zero Hit"></h1>
+      <div class="tagline">5 levels. 3 lives. No hits.</div>
+    </div>
+    <div class="cta">
+      <div class="how">
+        <div><svg viewBox="0 0 34 34"><path d="M4 17h26M10 11l-6 6 6 6M24 11l6 6-6 6"/></svg>Swipe to<br>change lane</div>
+        <div><svg viewBox="0 0 34 34"><path d="M17 30V4M10 11l7-7 7 7"/></svg>Swipe up<br>to jump</div>
+        <div><svg viewBox="0 0 34 34"><path d="M17 4v26M10 23l7 7 7-7"/></svg>Swipe down<br>to slide</div>
+      </div>
+      <div class="tip">From level 2, grab the glowing logo for a shield</div>
+      <button class="btn go" id="startBtn">START</button>
+      <div class="best" id="bestLine"></div>
+      <div class="pick" id="pick">Testing only, start at level: <button data-l="2">2</button><button data-l="3">3</button><button data-l="4">4</button><button data-l="5">5</button></div>
+    </div>
+  </div>
+  <div class="overlay hidden" id="card"><h2 id="cardTitle">Level 2</h2><p id="cardSub"></p></div>
+  <div class="overlay hidden" id="end">
+    <h2 id="endTitle">Run over</h2>
+    <div class="big" id="endScore">0</div>
+    <p id="endInfo"></p>
+    <button class="btn" id="retryBtn">RETRY LEVEL 2</button>
+    <button class="btn ghost" id="againBtn">START FROM LEVEL 1</button>
+  </div>
+  <div class="tag">Nike Zero Hit prototype. 3D athlete made with Meshy (CC BY 4.0)</div>
+</div></div>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+<script type="module" src="game.js"></script>
+</body>
+</html>
