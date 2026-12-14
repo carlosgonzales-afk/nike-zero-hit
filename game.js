@@ -9,14 +9,14 @@ import { OutputPass } from './vendor/addons/postprocessing/OutputPass.js';
 
 // ===================== SETTINGS: every tunable number lives here =====================
 const SETTINGS = {
-  levelSeconds: 60,
+  levelSeconds: 60, // default length of a level; a level can set its own 'seconds' below
   levels: [
     // speed m/s, lasers per minute, warning seconds, laser types allowed, chance of a combo (wall plus beam)
     // late = chance a laser switches on late (no warning flicker)
     // patterns = how often each pattern is picked: single, double, burst (3 fast), pause
-    { speed: 10, lpm: 36, warning: 0.9, types: ['low', 'wall'], combo: 0, late: 0,
+    { speed: 10, seconds: 30, lpm: 36, warning: 0.9, types: ['low', 'wall'], combo: 0, late: 0,
       patterns: { single: 8, double: 2, burst: 0, pause: 0 } },
-    { speed: 11, lpm: 42, warning: 0.8, types: ['low', 'wall', 'high'], combo: 0, late: 0,
+    { speed: 11, seconds: 40, lpm: 42, warning: 0.8, types: ['low', 'wall', 'high'], combo: 0, late: 0,
       patterns: { single: 5, double: 3, burst: 0, pause: 0 } },
     { speed: 12.5, lpm: 48, warning: 0.7, types: ['low', 'wall', 'high', 'slide'], combo: 0.15, late: 0.2,
       patterns: { single: 3, double: 3, burst: 2, pause: 0 } },
@@ -193,6 +193,47 @@ for (let i = 0; i < SEGS; i++) {
   g.position.z = TUNNEL_BEHIND - i * SEG;
   scene.add(g); segments.push(g);
 }
+
+// ---- Nike posters on the tunnel walls (designs approved by Carlos, 14 Dec) ----
+// 4 per level, each shown once per level, spread over the level's time (see posterOnWrap).
+// Only the current level's 4 images are loaded; they swap when the level changes. Never show the athlete figure on a poster (Carlos).
+const POSTERS = [["real",0],["neon",0],["graf",0],["halo",0],["real",1],["halo",0],["graf",0],["neon",0],["real",1],["real",1],["graf",0],["neon",0],["real",1],["neon",0],["graf",0],["halo",0],["real",0],["halo",0],["neon",0],["graf",0]]; // per level x 4: [type, landscape]; type real = lit lightbox ad, neon / halo = glowing cut-out, graf = painted on the wall
+const posterLoader = new THREE.TextureLoader(), posterCache = {};
+const posterCase = curvy(new THREE.MeshStandardMaterial({ color: 0x22252c, roughness: 0.4, metalness: 0.6 }));
+// Posters sit flat in the wall bays between the frames, like the approved mock (no brackets, no tilt; Carlos, 14 Dec).
+// Each of a level's 4 posters is shown ONCE per level, spread over the level's time: when a tunnel segment wraps round
+// to the far end it carries the next poster if that one is due, otherwise it carries none. So no repeats in a level.
+const posterSlots = segments.map(g => { const grp = new THREE.Group(); g.add(grp); return grp; });
+let posterLevel = 0, posterNext = 0;
+function clearSlot(grp) { while (grp.children.length) grp.remove(grp.children[0]); }
+function buildPoster(grp, level, slot, side) {
+  clearSlot(grp);
+  const [type, land] = POSTERS[(level - 1) * 4 + slot];
+  const W = land ? 3.0 : 1.9, H = land ? 1.69 : 2.66, y = 1.65;
+  grp.position.set(side * HW, 0, side < 0 ? -2.5 : 1.5); grp.rotation.y = side < 0 ? Math.PI / 2 : -Math.PI / 2; // far end of a bay: the part the frames do not hide
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(W, H), posterMat(level, slot + 1));
+  if (type === 'real') { const box = new THREE.Mesh(new THREE.BoxGeometry(W + 0.16, H + 0.16, 0.14), posterCase); box.position.set(0, y, 0.07); grp.add(box); face.position.set(0, y, 0.142); } // lit lightbox set into the wall
+  else if (type === 'graf') { face.scale.setScalar(1.15); face.position.set(0, y + 0.05, 0.006); } // painted straight on the wall
+  else face.position.set(0, y, 0.05); // neon / halo sign mounted on the wall
+  grp.add(face);
+}
+function setPosters(level) { posterLevel = level; posterNext = 0; posterSlots.forEach(clearSlot); for (let i = 1; i <= 4; i++) posterMat(level, i); }
+function posterOnWrap(si) { // segment si has just moved to the far end of the tunnel
+  const grp = posterSlots[si]; clearSlot(grp);
+  if (!posterLevel || posterNext >= 4 || S.phase !== 'play') return;
+  if (S.levelTime >= 2 + levelLen() * posterNext / 4) { buildPoster(grp, posterLevel, posterNext, posterNext % 2 ? 1 : -1); posterNext++; }
+}
+function posterMat(level, i) {
+  const key = level + '_' + i; if (posterCache[key]) return posterCache[key];
+  const [type] = POSTERS[(level - 1) * 4 + (i - 1)];
+  const t = posterLoader.load(`assets/posters/L${level}_${i}.webp`); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  let m; // brightness values keep the bloom from blowing them out
+  if (type === 'real') m = new THREE.MeshBasicMaterial({ map: t, color: new THREE.Color(0.62, 0.62, 0.62) });
+  else if (type === 'graf') m = new THREE.MeshStandardMaterial({ map: t, transparent: true, depthWrite: false, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.25 });
+  else { const k = type === 'neon' ? 0.42 : 0.6; m = new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, color: new THREE.Color(k, k, k) }); }
+  return (posterCache[key] = curvy(m));
+}
+setPosters(1);
 
 // athlete: grey capsule placeholder
 const athlete = new THREE.Group();
@@ -381,6 +422,7 @@ function resetRun(startLevel = 0, startScore = 0) {
   Object.assign(S, { level: startLevel, levelStartScore: startScore, levelTime: 0, spawnClock: 0.8, lives: SETTINGS.lives, score: startScore, combo: 1, clean: 0,
     levelHits: 0, totalHits: 0, lasers: [], queue: [], buffered: null, nextCorner: 0, nextShield: 0, shieldUntil: 0, turnAnim: 0, lane: 1, x: 0, laneFrom: 0, laneT: 1, jumpT: -1, slideT: -1, safeUntil: 0, won: false,
     stats: { dodged: 0, nearMiss: 0, hits: 0, spawned: 0 } });
+  setPosters(startLevel + 1);
   planSpecials();
   startCountdown();
   toastTimer = 0; $('toast').style.opacity = 0; flashT = 0; scene.background.setHex(0x0A0B0E); scene.fog.color.copy(scene.background);
@@ -415,7 +457,7 @@ const isSpecial = (l) => l.kind === 'corner' || l.kind === 'shield';
 function nearCorner(z, secs) { const c = cfg(); return S.lasers.some(o => o.kind === 'corner' && !o.done && Math.abs(o.z - z) < c.speed * secs); }
 function spawnSpecials() {
   const c = cfg(); const z = -c.speed * SETTINGS.spawnAhead;
-  if (S.levelTime >= S.nextCorner && S.levelTime < SETTINGS.levelSeconds - 3) {
+  if (S.levelTime >= S.nextCorner && S.levelTime < levelLen() - 3) {
     // wait until no laser is close to where the corner would be
     if (S.lasers.some(o => !isSpecial(o) && Math.abs(o.z - z) < c.speed * SETTINGS.cornerClear)) S.nextCorner += 0.2;
     else {
@@ -424,7 +466,7 @@ function spawnSpecials() {
       S.nextCorner += SETTINGS.cornerEvery[S.level] * (0.85 + rand() * 0.3);
     }
   }
-  if (S.levelTime >= S.nextShield && S.levelTime < SETTINGS.levelSeconds - 3) {
+  if (S.levelTime >= S.nextShield && S.levelTime < levelLen() - 3) {
     const lane = Math.floor(rand() * 3);
     if (!nearCorner(z, 1.0)) S.lasers.push({ kind: 'shield', lane, z, done: false, mesh: makeShield(lane) });
     S.nextShield += SETTINGS.shieldEvery * (0.85 + rand() * 0.3);
@@ -532,12 +574,12 @@ function step(dt) {
   if (S.slideT >= 0) { S.slideT += dt; if (S.slideT >= SETTINGS.slideTime) S.slideT = -1; }
 
   // spawning
-  if (S.levelTime < SETTINGS.levelSeconds) {
+  if (S.levelTime < levelLen()) {
     S.spawnClock -= dt;
     if (S.spawnClock <= 0) S.spawnClock = spawnPattern();
   }
   spawnSpecials();
-  while (S.queue.length && S.queue[0] <= S.levelTime) { S.queue.shift(); if (S.levelTime < SETTINGS.levelSeconds + 1) spawn(); }
+  while (S.queue.length && S.queue[0] <= S.levelTime) { S.queue.shift(); if (S.levelTime < levelLen() + 1) spawn(); }
 
   // move lasers and resolve the ones crossing the athlete
   for (const l of S.lasers) {
@@ -561,7 +603,7 @@ function step(dt) {
   S.lasers = S.lasers.filter(l => l.z <= 8);
 
   // level end: time is up and no lasers left in front
-  if (S.levelTime >= SETTINGS.levelSeconds && !S.lasers.some(l => !l.done) && !S.queue.length) levelComplete();
+  if (S.levelTime >= levelLen() && !S.lasers.some(l => !l.done) && !S.queue.length) levelComplete();
 }
 const easeOut = (t) => 1 - (1 - t) * (1 - t);
 
@@ -585,6 +627,7 @@ function onHit() {
   if (S.lives <= 0) endRun(false);
 }
 function startCountdown() { S.camFront = S.phase === 'card' || S.phase === 'start'; S.phase = 'count'; S.countT = SETTINGS.countdownSeconds; showCount(String(SETTINGS.countdownSeconds), 0.9); }
+function levelLen() { return cfg().seconds ?? SETTINGS.levelSeconds; } // level 1 = 30 s, level 2 = 40 s (Carlos's team, 14 Dec), others 60 s
 function levelComplete() {
   const zero = S.levelHits === 0;
   const bonus = SETTINGS.points.levelClear * (zero ? 2 : 1);
@@ -594,6 +637,7 @@ function levelComplete() {
     endRun(true); return;
   }
   S.level++;
+  setPosters(S.level + 1); // new level, new posters (swapped while the camera faces her)
   S.levelStartScore = S.score;
   S.lives = SETTINGS.lives; // every level starts with full lives
   S.jumpT = -1; S.slideT = -1; S.buffered = null; // land the athlete so she never freezes mid-jump
@@ -642,7 +686,7 @@ let runPhase = 0;
 function draw(dt) {
   const c = cfg();
   var speed = S.phase === 'play' ? c.speed : (S.phase === 'card' || S.phase === 'count' || S.phase === 'start' ? c.speed * 0.5 : 3);
-  for (const g of segments) { g.position.z += speed * dt; if (g.position.z > TUNNEL_BEHIND) g.position.z -= SEG * SEGS; }
+  segments.forEach((g, si) => { g.position.z += speed * dt; if (g.position.z > TUNNEL_BEHIND) { g.position.z -= SEG * SEGS; posterOnWrap(si); } });
   // bends: slow gentle curves, plus a hard bend as a corner comes
   const t = S.clock * SETTINGS.curveSpeed;
   let bx = SETTINGS.curveStrength * (Math.sin(t) * 0.7 + Math.sin(t * 2.3 + 1) * 0.3);
@@ -714,7 +758,7 @@ function draw(dt) {
   if (countTimer > 0) { countTimer -= dt; if (countTimer <= 0) $('count').style.opacity = 0; }
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').style.opacity = 0; }
   if (flashT > 0) { flashT -= dt; scene.background.setHex(flashT > 0 ? 0x2a0a0e : 0x0A0B0E); scene.fog.color.copy(scene.background); }
-  if (S.phase === 'play' || S.phase === 'count') $('timebar').style.width = Math.min(100, (S.levelTime / SETTINGS.levelSeconds) * 100) + '%';
+  if (S.phase === 'play' || S.phase === 'count') $('timebar').style.width = Math.min(100, (S.levelTime / levelLen()) * 100) + '%';
   if (L.bloom) { bloom.strength = L.bloomStrength; composer.render(); } else renderer.render(scene, camera);
   drawHud(dt);
 }
@@ -777,7 +821,7 @@ requestAnimationFrame(frame);
 updateHud();
 
 // ===================== test hooks (used by automated tests only) =====================
-window.NZH = { camera,
+window.NZH = { camera, posterSlots, levelLen: () => levelLen(),
   S, SETTINGS, act, resetRun, reseed(n) { seed = n; presses.length = 0; S.plannedLane = undefined; },
   inject(kind, opt = {}) { const c = cfg(); const z = -c.speed * (opt.secs || 1.0);
     if (kind === 'corner') S.lasers.push({ kind, dir: opt.dir, z, done: false, turned: false, mesh: makeCorner(opt.dir) });
